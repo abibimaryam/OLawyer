@@ -83,6 +83,8 @@ nvidia-nccl-cu12==2.26.2; sys_platform == "linux"
 nvidia-nvjitlink-cu12==12.6.85; sys_platform == "linux"
 nvidia-nvtx-cu12==12.6.77; sys_platform == "linux"
 ollama==0.4.9
+onnx==1.23.2
+onnxruntime==1.23.2
 openai==1.82.0
 packaging==25.0
 pandas==2.2.3
@@ -91,6 +93,7 @@ platformdirs==4.3.8
 pluggy==1.6.0
 primp==0.15.0
 propcache==0.3.1
+psutil==7.2.2
 pydantic==2.11.5
 pydantic_core==2.33.2
 Pygments==2.19.2
@@ -124,9 +127,9 @@ torch==2.7.0
 tqdm==4.67.1
 transformers==4.52.3
 triton==3.3.0; sys_platform == "linux"
+typing_extensions==4.13.2
 typing-inspect==0.9.0
 typing-inspection==0.4.1
-typing_extensions==4.13.2
 tzdata==2025.2
 urllib3==2.4.0
 wrapt==1.17.2

@@ -1,4 +1,5 @@
 import aiosqlite
+from ai_conversations import DB_PATH
 from telegram import Update
 from telegram.ext import (
     CommandHandler,
@@ -50,7 +51,7 @@ class LawHandlers:
         user_id = update.effective_user.id
         question_text = " ".join(context.args)
 
-        async with aiosqlite.connect("telegram_data_base.db") as db:
+        async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
                 "INSERT INTO questions (user_id, question_text, status) VALUES (?, ?, ?)",
                 (user_id, question_text, "новый"),

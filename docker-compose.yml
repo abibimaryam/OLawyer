@@ -1,0 +1,75 @@
+# Запуск:
+#   docker compose --profile setup run --rm onnx-export   # один раз: ONNX-модель INT8 в том models
+#   docker compose up -d --build                            # API + оба бота
+#
+# Секреты (GEMINI_API_KEY, USER_BOT_TOKEN, LAWYER_BOT_TOKEN, API_KEY, LAWYER_PASSWORD ...) — в .env
+
+x-app: &app
+  build: .
+  image: onlinelawyer:latest
+  env_file: .env
+  restart: unless-stopped
+  volumes:
+    - db:/app/db                         # общие SQLite-базы ботов и Django
+    - models:/home/app/.my_models        # кэш модели эмбеддингов и ONNX-модели
+    - ./data:/app/data:ro                # PDF законов (для кнопок «скачать документ»), необязательно
+
+services:
+  # Одноразово: миграции Django перед запуском остальных сервисов
+  migrate:
+    <<: *app
+    restart: "no"
+    command: python manage.py migrate --noinput
+
+  # Одноразово: экспорт модели эмбеддингов в ONNX FP32 и квантование в INT8
+  onnx-export:
+    <<: *app
+    restart: "no"
+    profiles: ["setup"]
+    command: python embeddings_onnx.py export
+
+  api:
+    <<: *app
+    ports:
+      - "8000:8000"
+    environment:
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,api"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/metrics', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
+  user-bot:
+    <<: *app
+    command: python main.py
+    environment:
+      START_DJANGO_SERVER: "0"           # Django работает в сервисе api
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
+  lawyer-bot:
+    <<: *app
+    command: python run2.py
+    environment:
+      EMBED_BACKEND: torch               # боту юристов модель эмбеддингов не нужна (не загружается)
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db:
+  models:

@@ -15,18 +15,9 @@ from telegram_bot.auth.decorators import auth_required
 project_root = Path(__file__).parent.parent.parent
 sys.path.append(str(project_root))
 
-from agents import (
-    conversation,
-    analyze,
-    pass_a_verdict_with_sources,
-    risk_estimate_and_forecast,
-    review_func,
-    format_sources,
-    clean_text,
-    DATA_DIR,
-    LEGAL_DOCS,
-)
+from agents import format_sources, DATA_DIR, LEGAL_DOCS
 from ai_conversations import save_conversation
+from pipeline import run_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -93,27 +84,15 @@ class RequestHandlers:
         )
 
         try:
-            conv = await conversation(user_request_text)
-
-            summarize_conv = await analyze(conv)
-
-            attempt = 0
-            max_attempts = 3
-            passed = False
-            verdict = ""
-            risks = ""
-            sources = []
-
-            while not passed and attempt < max_attempts:
-                attempt += 1
-                verdict, sources = await pass_a_verdict_with_sources(summarize_conv)
-
-                risks = await risk_estimate_and_forecast(summarize_conv, verdict)
-
-                _, passed = await review_func(verdict, risks)
+            # Аналитик -> юрист -> оценщик рисков -> проверяющий (до 3 попыток), см. pipeline.py
+            result = await run_pipeline(user_request_text)
+            logger.info(
+                "Запрос обработан за %.1f с (попыток: %d, проверка: %s)",
+                result.timings["total"], result.attempts, result.passed,
+            )
 
             # Выжимка — внутренний шаг для агентов, пользователю показываем только итог
-            verdict, risks = clean_text(verdict), clean_text(risks)
+            verdict, risks, sources = result.verdict, result.risks, result.sources
             sources_text = format_sources(sources)
             response = (
                 f"⚖️ Юридический вердикт:\n{verdict}\n\n"

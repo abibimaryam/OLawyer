@@ -15,8 +15,8 @@ from llama_index.core import (
 )
 from llama_index.core.embeddings import resolve_embed_model
 from llama_index.core.tools import QueryEngineTool, ToolMetadata
-from llama_index.embeddings.huggingface import HuggingFaceEmbedding
-from llama_index.core import Settings
+from llama_index.core import QueryBundle, Settings
+from embeddings_onnx import build_embed_model
 from pathlib import Path
 from functools import lru_cache
 import re
@@ -83,6 +83,12 @@ LEGAL_DOCS = {
 }
 _DOC_KEY_BY_FILE = {file_name: key for key, (file_name, _) in LEGAL_DOCS.items()}
 
+
+def _doc_title(node) -> str:
+    file_name = node.metadata.get("file_name", "")
+    doc_key = _DOC_KEY_BY_FILE.get(file_name)
+    return LEGAL_DOCS[doc_key][1] if doc_key else (file_name or "Правовая база")
+
 PLAIN_TEXT_RULES = (
     "Пиши простым текстом для Telegram, без Markdown: не используй символы * # _ `, "
     "таблицы и горизонтальные линии. Списки оформляй через «• »."
@@ -135,19 +141,21 @@ def create_interviewer():
     )
     return interviewer, Context(interviewer)
 
+# Сколько фрагментов законодательства извлекать из векторного индекса
+RAG_TOP_K = 5
+# Ограничение длины одного фрагмента в промпте (символов) — чтобы не раздувать контекст LLM
+RAG_FRAGMENT_CHARS = 1500
+
 # Инициализация или загрузка векторной базы.
 # Кэшируется: модель эмбеддингов (~1.6 ГБ) и индекс (~95 МБ) грузятся один раз за запуск бота,
 # а не при каждом вызове pass_a_verdict.
 @lru_cache(maxsize=1)
 def init_query_engine():
     persist_dir = "./vector_index"
-    MODEL_CACHE_DIR = Path.home() / ".my_models" / "sbert_large_mt_nlu_ru"
-    MODEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    Settings.embed_model = HuggingFaceEmbedding(
-        model_name="sberbank-ai/sbert_large_mt_nlu_ru",
-        cache_folder=str(MODEL_CACHE_DIR),  # явно указываем путь для кэширования
-        device="cpu"
-    )
+    # Модель эмбеддингов: PyTorch (по умолчанию) или оптимизированная ONNX Runtime FP32/INT8,
+    # выбирается переменной EMBED_BACKEND (см. embeddings_onnx.py)
+    Settings.embed_model = build_embed_model()
+    logger.info("Модель эмбеддингов: %s", Settings.embed_model.model_name)
     if os.path.exists(persist_dir):
         logger.info("Загружаем существующий индекс...")
         storage_context = StorageContext.from_defaults(persist_dir=persist_dir)
@@ -163,7 +171,7 @@ def init_query_engine():
         ).load_data()
         vector_index = VectorStoreIndex.from_documents(documents, embed_model=Settings.embed_model)
         vector_index.storage_context.persist(persist_dir=persist_dir)
-    return vector_index.as_query_engine(llm=get_llm())
+    return vector_index.as_query_engine(llm=get_llm(), similarity_top_k=RAG_TOP_K)
 
 # === НОВАЯ ФУНКЦИЯ: conversation() для Telegram ===
 async def conversation(user_input: str):
@@ -208,21 +216,40 @@ async def pass_a_verdict_with_sources(summarize_conv) -> tuple[str, list[dict]]:
     by_doc: dict[str, dict] = {}
     seen_urls: set[str] = set()
 
-    async def legal_documents_search(query: str) -> str:
-        """Поиск и извлечение информации из Конституции, кодексов и других правовых документов Узбекистана."""
-        response = await query_engine.aquery(query)
-        for node in getattr(response, "source_nodes", []):
-            file_name = node.metadata.get("file_name", "")
-            doc_key = _DOC_KEY_BY_FILE.get(file_name)
-            title = LEGAL_DOCS[doc_key][1] if doc_key else (file_name or "Правовая база")
+    def record_sources(nodes) -> None:
+        for node in nodes:
+            doc_key = _DOC_KEY_BY_FILE.get(node.metadata.get("file_name", ""))
+            title = _doc_title(node)
             src = by_doc.get(title)
             if src is None:
                 src = by_doc[title] = {"title": title, "doc_key": doc_key, "articles": []}
                 sources.append(src)
+            # Косинусная близость фрагмента к запросу — для мониторинга качества поиска (/metrics)
+            if node.score is not None:
+                src["score"] = max(src.get("score", 0.0), float(node.score))
             for art in _ARTICLE_RE.findall(node.get_content())[:3]:
                 if art not in src["articles"]:
                     src["articles"].append(art)
+
+    async def legal_documents_search(query: str) -> str:
+        """Дополнительный поиск в Конституции, кодексах и других правовых документах Узбекистана."""
+        response = await query_engine.aquery(query)
+        record_sources(getattr(response, "source_nodes", []))
         return str(response)
+
+    # Классический RAG: фрагменты законов ищутся ВСЕГДА, до вызова LLM, и передаются в промпт.
+    # Раньше поиск был только инструментом агента, и Gemini его не вызывал — ответ строился
+    # по памяти модели без опоры на базу законодательства.
+    context = ""
+    try:
+        nodes = await query_engine.aretrieve(QueryBundle(str(summarize_conv)))
+        record_sources(nodes)
+        context = "\n\n".join(
+            f"[{i}] {_doc_title(n)}:\n{n.get_content()[:RAG_FRAGMENT_CHARS]}"
+            for i, n in enumerate(nodes, 1)
+        )
+    except Exception:
+        logger.exception("Не удалось извлечь фрагменты законодательства, отвечаем без контекста")
 
     async def web_search(query: str) -> str:
         """Поиск информации в интернете."""
@@ -246,6 +273,12 @@ async def pass_a_verdict_with_sources(summarize_conv) -> tuple[str, list[dict]]:
         ),
     )
     prompt = f"На основании следующего описания ситуации вынеси юридический вердикт:\n{summarize_conv}"
+    if context:
+        prompt += (
+            "\n\nФрагменты законодательства Республики Узбекистан из базы (опирайся на них и ссылайся "
+            "на номера статей; если их недостаточно — используй legal_documents_search или web_search):\n"
+            f"{context}"
+        )
     try:
         verdict = await query_engine_agent.run(prompt)
     except Exception as e:
@@ -283,6 +316,19 @@ async def risk_estimate_and_forecast(summarize_conv, verdict):
         result = f"Ошибка при оценке рисков и прогнозе: {e}"
     return str(result)
 
+_REVIEW_MARK_RE = re.compile(r"\[\s*ПРОВЕРКА\s*:\s*(НЕ\s+)?ПРОЙДЕНА\s*\]", re.IGNORECASE)
+
+
+def review_passed(review_text: str) -> bool:
+    """Решение проверяющего — по ПОСЛЕДНЕЙ метке в тексте.
+
+    Раньше искалась подстрока «проверка: пройдена» где угодно: если пользователь вставлял
+    эту метку в вопрос, а проверяющий цитировал её, итоговое «НЕ ПРОЙДЕНА» игнорировалось.
+    """
+    marks = _REVIEW_MARK_RE.findall(review_text)
+    return bool(marks) and not marks[-1]
+
+
 # Проверка
 async def review_func(verdict, risks):
     reviewer = AgentWorkflow.from_tools_or_functions(
@@ -309,7 +355,7 @@ async def review_func(verdict, risks):
     try:
         review = await reviewer.run(prompt)
         review_text = str(review).strip()
-        passed = "проверка: пройдена" in review_text.lower()
+        passed = review_passed(review_text)
     except Exception as e:
         review_text = f"Ошибка при проверке: {e}"
         passed = False

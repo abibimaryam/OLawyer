@@ -1,0 +1,90 @@
+{
+  "system": {
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12450H",
+    "physical_cores": 8,
+    "logical_cores": 12,
+    "ram_gb": 15.6,
+    "os": "Windows-10-10.0.26200-SP0",
+    "python": "3.10.22"
+  },
+  "queries": 20,
+  "backends": {
+    "torch": {
+      "backend": "torch",
+      "model_size_mb": 1628.5703735351562,
+      "load_seconds": 15.347280400048476,
+      "rss_peak_mb": 1836.90625,
+      "latency_ms": {
+        "mean": 114.76849999744445,
+        "p50": 110.81924999598414,
+        "p95": 136.60369999706745,
+        "min": 100.13929998967797
+      },
+      "throughput_texts_per_s": 1.1827837282739768,
+      "throughput_chunks": 48,
+      "throughput_batch": 8,
+      "rss_after_load_mb": 347.078125
+    },
+    "onnx": {
+      "backend": "onnx",
+      "model_size_mb": 1628.9701223373413,
+      "load_seconds": 8.587557499995455,
+      "rss_peak_mb": 2317.8984375,
+      "latency_ms": {
+        "mean": 47.27326500869822,
+        "p50": 45.366000005742535,
+        "p95": 52.74260003352538,
+        "min": 43.59380004461855
+      },
+      "throughput_texts_per_s": 1.178454172118214,
+      "throughput_chunks": 48,
+      "throughput_batch": 8,
+      "rss_after_load_mb": 1921.2890625
+    },
+    "onnx-int8": {
+      "backend": "onnx-int8",
+      "model_size_mb": 408.84633922576904,
+      "load_seconds": 6.848736999963876,
+      "rss_peak_mb": 1169.09375,
+      "latency_ms": {
+        "mean": 15.679469998576678,
+        "p50": 15.35025000339374,
+        "p95": 18.670600024051964,
+        "min": 14.14039998780936
+      },
+      "throughput_texts_per_s": 2.539875059524408,
+      "throughput_chunks": 48,
+      "throughput_batch": 8,
+      "rss_after_load_mb": 705.93359375
+    }
+  },
+  "retrieval": {
+    "index_vectors": 2764,
+    "index_load_seconds": 18.841006800008472,
+    "search_ms_mean": 86.5576999989571,
+    "search_ms_p95": 95.95759998774156,
+    "quality": {
+      "torch": {
+        "cosine_vs_torch_mean": 1.0000000550752948,
+        "cosine_vs_torch_min": 0.9999999203801733,
+        "top1_similarity_mean": 0.5811522994081728,
+        "top2_overlap": 1.0,
+        "top5_overlap": 1.0
+      },
+      "onnx": {
+        "cosine_vs_torch_mean": 1.00000003613916,
+        "cosine_vs_torch_min": 0.9999999602050781,
+        "top1_similarity_mean": 0.5811522676601478,
+        "top2_overlap": 1.0,
+        "top5_overlap": 1.0
+      },
+      "onnx-int8": {
+        "cosine_vs_torch_mean": 0.9941448511899917,
+        "cosine_vs_torch_min": 0.991421932295055,
+        "top1_similarity_mean": 0.5767950109767287,
+        "top2_overlap": 0.875,
+        "top5_overlap": 0.9
+      }
+    }
+  }
+}

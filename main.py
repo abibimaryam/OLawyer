@@ -21,7 +21,7 @@ async def send_pending_answers():
     print("✅ Запущена проверка новых ответов...")
     while True:
         try:
-            async with aiosqlite.connect("telegram_data_base.db") as db:
+            async with aiosqlite.connect(ai_conversations.DB_PATH) as db:
                 cursor = await db.execute("""
                     SELECT id, user_id, question_id, question_text 
                     FROM answers 
@@ -83,8 +83,10 @@ async def send_pending_corrections(bot: Bot):
             print(f"[ОШИБКА] Исправление #{corr['id']} не доставлено: {e}. Больше не пытаемся.")
 
 async def main():
-   
-    subprocess.Popen([sys.executable, 'manage.py', 'runserver'])
+    # Локально бот заодно поднимает Django (админка + REST API).
+    # В Docker API работает отдельным сервисом, поэтому там START_DJANGO_SERVER=0.
+    if os.getenv('START_DJANGO_SERVER', '1') == '1':
+        subprocess.Popen([sys.executable, 'manage.py', 'runserver'])
 
     
     from telegram_bot.bot import run_bot

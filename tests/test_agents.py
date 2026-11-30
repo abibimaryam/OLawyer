@@ -70,3 +70,29 @@ async def test_conversation():
     assert isinstance(result, list)
     assert result[0]["role"] == "assistant"
     assert result[1]["content"] == user_input
+
+
+@patch('agents.init_query_engine')
+@patch('agents.AgentWorkflow')
+async def test_pass_a_verdict_always_uses_retrieved_law(mock_agent_workflow, mock_init_query_engine):
+    """RAG: фрагменты законов извлекаются до вызова LLM и попадают в промпт и в источники."""
+    node = MagicMock()
+    node.metadata = {"file_name": "constitution_uz.pdf"}
+    node.score = 0.63
+    node.get_content.return_value = "Статья 37. Каждый имеет право на труд."
+    engine = MagicMock()
+    engine.aretrieve = AsyncMock(return_value=[node])
+    mock_init_query_engine.return_value = engine
+
+    agent = AsyncMock()
+    agent.run.return_value = "Вердикт"
+    mock_agent_workflow.from_tools_or_functions.return_value = agent
+
+    verdict, sources = await agents.pass_a_verdict_with_sources("Работника уволили")
+
+    prompt = agent.run.call_args.args[0]
+    assert "Статья 37. Каждый имеет право на труд." in prompt
+    assert sources == [{
+        "title": "Конституция Республики Узбекистан", "doc_key": "const",
+        "articles": ["37"], "score": 0.63,
+    }]

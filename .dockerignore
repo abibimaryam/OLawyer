@@ -1,0 +1,14 @@
+.git
+.github
+.env
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.idea/
+*.db
+*.sqlite3
+data/
+benchmarks/results/
+*.docx
+*.pdf

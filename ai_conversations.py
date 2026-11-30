@@ -5,11 +5,13 @@
 - бот юристов (run2.py) показывает их по /aichats и сохраняет исправления юриста;
 - main.py доставляет исправления пользователю.
 """
+import os
 from pathlib import Path
 
 import aiosqlite
 
-DB_PATH = Path(__file__).parent / "telegram_data_base.db"
+# Общая SQLite-база ботов; в Docker путь задаётся TELEGRAM_DB_PATH (файл на общем томе)
+DB_PATH = Path(os.getenv("TELEGRAM_DB_PATH", Path(__file__).parent / "telegram_data_base.db"))
 
 CREATE_TABLE_SQL = """
     CREATE TABLE IF NOT EXISTS ai_conversations (

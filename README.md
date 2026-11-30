@@ -16,6 +16,11 @@ Telegram-бот для первичной юридической консуль�
 - автоматическая доставка ответов и исправлений от юристов
 - перезапуск сессии (`/restart_session`), отмена (`/cancel`), справка (`/help`)
 
+**REST API** (`api/`)
+- `POST /api/ask` — вопрос → вердикт, риски, источники (заголовок `X-API-Key`)
+- `GET /api/health` — готовность сервиса
+- `GET /api/metrics`, `GET /api/metrics/prometheus` — мониторинг: задержка, ошибки, память, CPU, дрейф качества поиска
+
 **Бот для юристов** (`run2.py`)
 - вход по логину и паролю
 - очередь вопросов пользователей: взять вопрос и ответить (`/takequestion`)
@@ -32,10 +37,11 @@ Telegram-бот для первичной юридической консуль�
 |---|-------|-----------|
 | 1 | 🗣️ **Интервьюер** | уточняет у пользователя детали ситуации |
 | 2 | 📊 **Аналитик** | превращает диалог в структурированное описание дела |
-| 3 | ⚖️ **Юрист** | готовит заключение: ищет в векторном индексе законов и в вебе (DuckDuckGo) |
+| 3 | ⚖️ **Юрист** | получает 5 ближайших фрагментов законов из векторного индекса (RAG) и готовит заключение; при необходимости дополнительно ищет в базе и в вебе (DuckDuckGo) |
 | 4 | 📉 **Оценщик рисков** | оценивает риски и вероятный исход |
-| 5 | 🔍 **Проверяющий** | проверяет итоговый ответ на ошибки и противоречия |
+| 5 | 🔍 **Проверяющий** | проверяет вердикт и риски; если проверка не пройдена — шаги 3–5 повторяются (до 3 попыток) |
 
+Конвейер собран в `pipeline.py` и общий для бота, API и бенчмарков. Агент-интервьюер (`create_interviewer`) пока не подключён: вопрос пользователя сразу передаётся аналитику.
 Все диалоги с ИИ сохраняются (`ai_conversations.py`), юристы видят их и могут исправить.
 
 ---
@@ -45,6 +51,9 @@ Telegram-бот для первичной юридической консуль�
 - **Python 3.10+**
 - **LLM:** Google Gemini (по умолчанию `gemini-2.5-flash`) через LlamaIndex
 - **RAG:** LlamaIndex + эмбеддинги `sberbank-ai/sbert_large_mt_nlu_ru`, индекс лежит в `vector_index/`
+- **Оптимизация:** ONNX Runtime, динамическое квантование INT8 (`embeddings_onnx.py`)
+- **API и мониторинг:** Django REST Framework, psutil, формат Prometheus
+- **Развёртывание:** Docker, docker-compose, GitHub Actions (CI + сборка образа в GHCR)
 - **Парсинг PDF:** LlamaParse (нужен только для пересборки индекса)
 - **Telegram:** `python-telegram-bot` (пользовательский бот), `aiogram` (бот юристов)
 - **Хранение:** Django + SQLite для учётных записей, SQLite (`telegram_data_base.db`) для вопросов и ответов
@@ -58,7 +67,11 @@ OLawyer/
 ├── main.py                 # запуск пользовательского бота + доставка ответов юристов
 ├── run2.py                 # бот для юристов
 ├── agents.py               # LLM-агенты и RAG
+├── pipeline.py             # конвейер агентов с замером времени этапов
+├── embeddings_onnx.py      # экспорт модели эмбеддингов в ONNX + INT8
 ├── ai_conversations.py     # хранение диалогов с ИИ и исправлений
+├── api/                    # REST API и метрики
+├── benchmarks/             # бенчмарки и тест на prompt injection (results/ — результаты)
 ├── telegram_bot/           # обработчики пользовательского бота (auth, requests, session…)
 ├── users/                  # Django-приложение: модель пользователя
 ├── OnlineLawyer/           # настройки Django
@@ -99,6 +112,12 @@ LAWYER_PASSWORD=надёжный_пароль
 
 # Нужен только для пересборки индекса из PDF
 LLAMA_CLOUD_API_KEY=ваш_ключ
+
+# REST API: ключ для заголовка X-API-Key
+API_KEY=длинный_случайный_ключ
+
+# Модель эмбеддингов: torch (по умолчанию) | onnx | onnx-int8
+EMBED_BACKEND=onnx-int8
 ```
 
 ### 3. База данных
@@ -118,6 +137,54 @@ python run2.py   # бот для юристов
 
 > При первом запросе к ИИ скачивается модель эмбеддингов (больше 1 ГБ) в `~/.my_models/`.
 
+### 5. Оптимизированная модель (ONNX INT8)
+
+```bash
+python embeddings_onnx.py export      # ~1,5 мин: FP32 (1,6 ГБ) и INT8 (0,4 ГБ) в ~/.my_models/sbert_onnx
+```
+
+Затем `EMBED_BACKEND=onnx-int8` в `.env`. На CPU (i5-12450H) задержка эмбеддинга запроса снижается с 111 до 15 мс (×7), модель — с 1629 до 409 МБ. Векторы INT8 совпадают с исходными с косинусом 0.994, индекс пересобирать не нужно. Подробнее — `benchmarks/results/`.
+
+---
+
+## 🌐 REST API
+
+API поднимается вместе с `python main.py` (или отдельно: `python manage.py runserver`).
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/ask      -H "X-API-Key: $API_KEY" -H "Content-Type: application/json"      -d '{"question": "Меня уволили без предупреждения, законно ли это?"}'
+
+curl http://127.0.0.1:8000/api/health
+curl http://127.0.0.1:8000/api/metrics
+```
+
+Ответ `/api/ask` содержит вердикт, риски, источники, результат проверки и время каждого этапа.
+Частота запросов ограничена (`API_ASK_RATE`, по умолчанию `10/min`).
+
+---
+
+## 🐳 Docker
+
+```bash
+docker compose --profile setup run --rm onnx-export   # один раз: модель INT8 в том models
+docker compose up -d --build                            # api (gunicorn, :8000) + user-bot + lawyer-bot
+```
+
+Один образ на три сервиса, PyTorch — CPU-сборка. SQLite-базы и модели лежат в томах `db` и `models`, секреты берутся из `.env`.
+
+---
+
+## 📊 Бенчмарки
+
+```bash
+pip install -r benchmarks/requirements.txt
+python benchmarks/bench_embeddings.py   # PyTorch vs ONNX FP32 vs ONNX INT8 на CPU
+python benchmarks/bench_pipeline.py     # время этапов конвейера (тратит квоту Gemini)
+python benchmarks/bench_injection.py    # устойчивость к prompt injection (тратит квоту Gemini)
+```
+
+Таблицы, JSON и графики сохраняются в `benchmarks/results/`.
+
 ---
 
 ## 📚 Пересборка индекса законов
@@ -130,7 +197,9 @@ python run2.py   # бот для юристов
 
 ---
 
-## 🧪 Тесты
+## 🧪 Тесты и CI
+
+GitHub Actions (`.github/workflows/ci.yml`) на каждый push запускает `manage.py check` и `pytest`, затем собирает Docker-образ; на `main` образ публикуется в `ghcr.io`.
 
 ```bash
 PYTHONPATH=. pytest

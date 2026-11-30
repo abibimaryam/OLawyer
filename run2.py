@@ -35,7 +35,7 @@ from ai_conversations import (
 
 load_dotenv()
 
-DB = "telegram_data_base.db"
+DB = os.getenv("TELEGRAM_DB_PATH", "telegram_data_base.db")
 LAWYER_LOGIN = os.getenv("LAWYER_LOGIN", "lawyer")
 LAWYER_PASSWORD = os.getenv("LAWYER_PASSWORD", "lawyer")
 
