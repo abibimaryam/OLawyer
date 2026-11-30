@@ -1,0 +1,9 @@
+venv/
+.env
+data/
+__pycache__/
+.idea/
+
+# databases
+*.sqlite3
+*.db
