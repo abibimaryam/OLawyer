@@ -27,7 +27,7 @@ jobs:
 
       - name: Install dependencies (CPU PyTorch)
         run: |
-          pip install torch==2.7.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --only-binary=:all: torch==2.7.0+cpu --extra-index-url https://download.pytorch.org/whl/cpu
           grep -vE '^(torch|triton|nvidia-)' requirements.txt > /tmp/requirements.txt
           pip install -r /tmp/requirements.txt
 

@@ -11,8 +11,12 @@ WORKDIR /app
 
 # Сначала CPU-сборка PyTorch: без CUDA-библиотек образ меньше на несколько ГБ,
 # GPU для инференса эмбеддингов не нужен (основная модель — облачный Gemini).
+# Индекс PyTorch — только дополнительный: с него берётся сам torch (+cpu),
+# а зависимости — с PyPI. Иначе pip может взять с урезанного зеркала PyTorch
+# sdist какой-нибудь зависимости и не найти там инструментов для её сборки.
 COPY requirements.txt .
-RUN pip install torch==2.7.0 --index-url https://download.pytorch.org/whl/cpu \
+RUN pip install --only-binary=:all: torch==2.7.0+cpu \
+      --extra-index-url https://download.pytorch.org/whl/cpu \
  && grep -vE '^(torch|triton|nvidia-)' requirements.txt > /tmp/requirements.txt \
  && pip install -r /tmp/requirements.txt gunicorn==23.0.0
 
